@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF Audio Reader</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #ffffff;
+      --bg2: #f5f5f4;
+      --bg3: #eeece9;
+      --text: #1a1a18;
+      --text2: #6b6b67;
+      --text3: #9e9e9a;
+      --border: rgba(0,0,0,0.12);
+      --border2: rgba(0,0,0,0.22);
+      --accent: #1a1a18;
+      --accent-text: #ffffff;
+      --danger-bg: #fff0f0;
+      --danger-text: #b91c1c;
+      --danger-border: rgba(185,28,28,0.25);
+      --radius: 10px;
+      --radius-lg: 14px;
+      --shadow-active: 0 2px 16px rgba(0,0,0,0.12);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1a;
+        --bg2: #252523;
+        --bg3: #2e2e2b;
+        --text: #f0ede8;
+        --text2: #9e9b96;
+        --text3: #6b6865;
+        --border: rgba(255,255,255,0.1);
+        --border2: rgba(255,255,255,0.2);
+        --accent: #f0ede8;
+        --accent-text: #1c1c1a;
+        --danger-bg: #2a1010;
+        --danger-text: #f87171;
+        --danger-border: rgba(248,113,113,0.25);
+        --shadow-active: 0 2px 16px rgba(0,0,0,0.4);
+      }
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg3);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+
+    #app {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    #app-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text3);
+      padding-bottom: 0.5rem;
+    }
+
+    /* ── Upload Zone ── */
+    #upload-section { display: flex; flex-direction: column; gap: 0.75rem; }
+
+    #drop-zone {
+      border: 1.5px dashed var(--border2);
+      border-radius: var(--radius-lg);
+      padding: 4rem 2rem;
+      text-align: center;
+      cursor: pointer;
+      background: var(--bg);
+      transition: border-color 0.2s, background 0.2s;
+      user-select: none;
+    }
+    #drop-zone:hover, #drop-zone.over {
+      border-color: var(--text);
+      background: var(--bg2);
+    }
+    #drop-zone .dz-icon { font-size: 44px; display: block; margin-bottom: 1rem; }
+    #drop-zone h2 { font-size: 19px; font-weight: 600; margin-bottom: 0.4rem; color: var(--text); }
+    #drop-zone p { font-size: 14px; color: var(--text2); }
+    #drop-zone .dz-sub { font-size: 12px; color: var(--text3); margin-top: 0.5rem; }
+
+    #file-input { display: none; }
+
+    #error-box {
+      display: none;
+      font-size: 13px;
+      color: var(--danger-text);
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-radius: var(--radius);
+      padding: 0.75rem 1rem;
+    }
+
+    /* ── Loading ── */
+    #loading-section {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      padding: 4rem 1rem;
+      gap: 1rem;
+    }
+    #load-msg { font-size: 14px; color: var(--text2); }
+    #progress-bar-wrap {
+      width: 100%; max-width: 340px;
+      height: 4px; background: var(--border);
+      border-radius: 2px; overflow: hidden;
+    }
+    #progress-bar-fill {
+      height: 100%; width: 0%;
+      background: var(--text);
+      border-radius: 2px;
+      transition: width 0.25s ease;
+    }
+    #load-pct { font-size: 12px; color: var(--text3); }
+
+    /* ── Reader ── */
+    #reader-section { display: none; flex-direction: column; gap: 1rem; }
+
+    #reader-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 1rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border);
+    }
+    #doc-name {
+      font-size: 15px; font-weight: 600;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      flex: 1;
+    }
+    #reset-btn {
+      font-size: 12px; color: var(--text2); white-space: nowrap;
+      background: none; border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 5px 12px; cursor: pointer;
+      transition: background 0.15s;
+    }
+    #reset-btn:hover { background: var(--bg2); }
+
+    /* ── Controls ── */
+    #controls {
+      display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 0.875rem 1.25rem;
+      position: sticky; top: 12px; z-index: 100;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+
+    .ctrl-btn {
+      width: 36px; height: 36px; border-radius: 50%;
+      border: 1px solid var(--border2);
+      background: var(--bg2);
+      cursor: pointer; font-size: 13px;
+      color: var(--text);
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.15s, border-color 0.15s;
+      flex-shrink: 0;
+    }
+    .ctrl-btn:hover { background: var(--bg3); }
+    .ctrl-btn.active {
+      background: var(--accent); color: var(--accent-text);
+      border-color: transparent;
+    }
+
+    #page-info { font-size: 12px; color: var(--text2); white-space: nowrap; }
+
+    #speed-group {
+      display: flex; align-items: center; gap: 8px;
+      margin-left: auto;
+    }
+    #speed-group label { font-size: 12px; color: var(--text2); }
+    #speed-range { width: 80px; accent-color: var(--text); cursor: pointer; }
+    #speed-display { font-size: 13px; font-weight: 600; min-width: 34px; text-align: right; }
+
+    /* ── Pages ── */
+    #hint {
+      font-size: 12px; color: var(--text3); text-align: center;
+    }
+
+    #pages-list {
+      display: flex; flex-direction: column; gap: 1.25rem;
+    }
+
+    .page-card {
+      position: relative;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 2px solid var(--border);
+      cursor: pointer;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      background: var(--bg2);
+    }
+    .page-card:hover { border-color: var(--border2); }
+    .page-card.active {
+      border-color: var(--accent);
+      box-shadow: var(--shadow-active);
+    }
+    .page-card img {
+      display: block; width: 100%; height: auto;
+    }
+    .page-badge {
+      position: absolute; top: 10px; right: 10px;
+      font-size: 11px; font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 20px;
+      background: var(--bg);
+      color: var(--text2);
+      border: 1px solid var(--border);
+      transition: all 0.2s;
+      pointer-events: none;
+    }
+    .page-card.active .page-badge {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+    .page-overlay {
+      display: none;
+      position: absolute; inset: 0;
+      background: rgba(0,0,0,0.03);
+      pointer-events: none;
+    }
+    .page-card.active.playing .page-overlay { display: block; }
+
+    /* ── Responsive ── */
+    @media (max-width: 500px) {
+      #drop-zone { padding: 3rem 1.25rem; }
+      #controls { gap: 0.5rem; padding: 0.75rem 1rem; }
+      #speed-group { margin-left: 0; width: 100%; justify-content: flex-end; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="app-title">PDF Audio Reader</div>
+
+  <!-- Upload -->
+  <div id="upload-section">
+    <div id="drop-zone">
+      <span class="dz-icon">📄</span>
+      <h2>Drop a PDF to begin</h2>
+      <p>Original pages are rendered directly in the browser</p>
+      <p class="dz-sub">Click any page to start listening from there &nbsp;·&nbsp; No data leaves your device</p>
+      <input type="file" id="file-input" accept=".pdf,application/pdf" />
+    </div>
+    <div id="error-box"></div>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading-section">
+    <div id="load-msg">Preparing…</div>
+    <div id="progress-bar-wrap"><div id="progress-bar-fill"></div></div>
+    <div id="load-pct">0%</div>
+  </div>
+
+  <!-- Reader -->
+  <div id="reader-section">
+    <div id="reader-header">
+      <span id="doc-name"></span>
+      <button id="reset-btn">Load new PDF</button>
+    </div>
+
+    <div id="controls">
+      <button class="ctrl-btn" id="prev-btn" title="Previous page">&#9664;&#9664;</button>
+      <button class="ctrl-btn" id="play-btn" title="Play / Pause">&#9654;</button>
+      <button class="ctrl-btn" id="stop-btn" title="Stop">&#9632;</button>
+      <button class="ctrl-btn" id="next-btn" title="Next page">&#9654;&#9654;</button>
+      <span id="page-info">— / —</span>
+      <div id="speed-group">
+        <label for="speed-range">Speed</label>
+        <input type="range" id="speed-range" min="0" max="5" step="1" value="2" />
+        <span id="speed-display">1.0×</span>
+      </div>
+    </div>
+
+    <p id="hint">Click any page to start listening from there</p>
+
+    <div id="pages-list"></div>
+  </div>
+</div>
+
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+  // State
+  let pages = [];           // [{imageUrl, text, pageNum}]
+  let currentPage = 0;
+  let isPlaying = false;
+  let speedIdx = 2;
+  let chunkQueue = [];      // [{pageIdx, text}]
+  let chunkPos = 0;
+  const synth = window.speechSynthesis;
+
+  // Elements
+  const uploadSection  = document.getElementById('upload-section');
+  const loadingSection = document.getElementById('loading-section');
+  const readerSection  = document.getElementById('reader-section');
+  const dropZone       = document.getElementById('drop-zone');
+  const fileInput      = document.getElementById('file-input');
+  const errorBox       = document.getElementById('error-box');
+  const loadMsg        = document.getElementById('load-msg');
+  const progressFill   = document.getElementById('progress-bar-fill');
+  const loadPct        = document.getElementById('load-pct');
+  const docName        = document.getElementById('doc-name');
+  const resetBtn       = document.getElementById('reset-btn');
+  const pagesList      = document.getElementById('pages-list');
+  const playBtn        = document.getElementById('play-btn');
+  const stopBtn        = document.getElementById('stop-btn');
+  const prevBtn        = document.getElementById('prev-btn');
+  const nextBtn        = document.getElementById('next-btn');
+  const pageInfo       = document.getElementById('page-info');
+  const speedRange     = document.getElementById('speed-range');
+  const speedDisplay   = document.getElementById('speed-display');
+
+  // ── Upload ──────────────────────────────────────────────
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => { if (e.target.files[0]) loadPDF(e.target.files[0]); });
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault(); dropZone.classList.remove('over');
+    const f = e.dataTransfer.files[0];
+    if (f) loadPDF(f);
+  });
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = 'block';
+    show('upload');
+  }
+
+  function show(stage) {
+    uploadSection.style.display  = stage === 'upload'  ? 'flex' : 'none';
+    loadingSection.style.display = stage === 'loading' ? 'flex' : 'none';
+    readerSection.style.display  = stage === 'reader'  ? 'flex' : 'none';
+    uploadSection.style.flexDirection  = 'column';
+    loadingSection.style.flexDirection = 'column';
+    readerSection.style.flexDirection  = 'column';
+  }
+
+  // ── PDF Loading ──────────────────────────────────────────
+  async function loadPDF(file) {
+    if (file.type !== 'application/pdf' && !file.name.endsWith('.pdf')) {
+      return showError('Please upload a valid PDF file.');
+    }
+    errorBox.style.display = 'none';
+    show('loading');
+    setProgress(0, 'Reading file…');
+
+    try {
+      const buf = await file.arrayBuffer();
+      setProgress(5, 'Opening PDF…');
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const n = pdf.numPages;
+      pages = [];
+
+      for (let i = 1; i <= n; i++) {
+        setProgress(5 + Math.round((i / n) * 93), `Rendering page ${i} of ${n}…`);
+        const page = await pdf.getPage(i);
+
+        // Render at 1.8× for sharpness
+        const vp = page.getViewport({ scale: 1.8 });
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width; canvas.height = vp.height;
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        const imageUrl = canvas.toDataURL('image/jpeg', 0.88);
+
+        // Extract + sort text by reading order
+        const tc = await page.getTextContent();
+        const items = tc.items
+          .filter(it => it.str.trim())
+          .sort((a, b) => {
+            const dy = Math.round(b.transform[5] / 4) - Math.round(a.transform[5] / 4);
+            return dy !== 0 ? dy : a.transform[4] - b.transform[4];
+          });
+
+        let text = '', lastY = null;
+        for (const it of items) {
+          const y = Math.round(it.transform[5] / 4);
+          if (lastY !== null && Math.abs(y - lastY) > 2) text += ' ';
+          text += it.str + ' ';
+          lastY = y;
+        }
+        pages.push({ imageUrl, text: text.trim(), pageNum: i });
+      }
+
+      setProgress(100, 'Done');
+      docName.textContent = file.name.replace(/\.pdf$/i, '');
+      renderPages();
+      setCurrentPage(0);
+      updatePageInfo();
+      show('reader');
+
+    } catch (e) {
+      showError('Error loading PDF: ' + e.message);
+    }
+  }
+
+  function setProgress(pct, msg) {
+    progressFill.style.width = pct + '%';
+    loadPct.textContent = pct + '%';
+    loadMsg.textContent = msg;
+  }
+
+  // ── Render Page Cards ────────────────────────────────────
+  function renderPages() {
+    pagesList.innerHTML = '';
+    pages.forEach((pg, i) => {
+      const card = document.createElement('div');
+      card.className = 'page-card';
+      card.dataset.idx = i;
+
+      const img = document.createElement('img');
+      img.src = pg.imageUrl;
+      img.alt = 'Page ' + pg.pageNum;
+      img.loading = 'lazy';
+
+      const overlay = document.createElement('div');
+      overlay.className = 'page-overlay';
+
+      const badge = document.createElement('span');
+      badge.className = 'page-badge';
+      badge.textContent = pg.pageNum;
+
+      card.appendChild(img);
+      card.appendChild(overlay);
+      card.appendChild(badge);
+      card.addEventListener('click', () => startFrom(i));
+      pagesList.appendChild(card);
+    });
+  }
+
+  function setCurrentPage(idx) {
+    // Remove active from old
+    const prev = pagesList.querySelector('.page-card.active');
+    if (prev) prev.classList.remove('active', 'playing');
+
+    currentPage = idx;
+    const card = pagesList.querySelector(`.page-card[data-idx="${idx}"]`);
+    if (card) {
+      card.classList.add('active');
+      if (isPlaying) card.classList.add('playing');
+      updateBadge(card, idx);
+    }
+    updatePageInfo();
+  }
+
+  function updateBadge(card, idx) {
+    const badge = card.querySelector('.page-badge');
+    if (badge) badge.textContent = (isPlaying && idx === currentPage ? '▶ ' : '') + pages[idx].pageNum;
+  }
+
+  function updatePageInfo() {
+    pageInfo.textContent = pages.length ? `Page ${currentPage + 1} / ${pages.length}` : '— / —';
+  }
+
+  // ── TTS ─────────────────────────────────────────────────
+  function splitChunks(text, maxLen = 260) {
+    const sents = text.match(/[^.!?]+[.!?]+\s?|[^.!?]+$/g) || [text];
+    const out = [];
+    let cur = '';
+    for (const s of sents) {
+      if ((cur + s).length > maxLen && cur) { out.push(cur.trim()); cur = s; }
+      else cur += s;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+
+  function buildQueue(startPage) {
+    const q = [];
+    for (let p = startPage; p < pages.length; p++) {
+      if (!pages[p].text) continue;
+      for (const chunk of splitChunks(pages[p].text)) q.push({ pageIdx: p, text: chunk });
+    }
+    return q;
+  }
+
+  function speakChunk(queue, pos) {
+    if (!isPlaying || pos >= queue.length) {
+      if (pos >= queue.length) stopSpeech();
+      return;
+    }
+    const { pageIdx, text } = queue[pos];
+    chunkPos = pos;
+
+    if (pageIdx !== currentPage) {
+      setCurrentPage(pageIdx);
+      const card = pagesList.querySelector(`.page-card[data-idx="${pageIdx}"]`);
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    synth.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.rate = SPEEDS[speedIdx];
+    utt.onend = () => { if (isPlaying) speakChunk(queue, pos + 1); };
+    utt.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') stopSpeech(); };
+    synth.speak(utt);
+  }
+
+  function startFrom(pageIdx) {
+    stopSpeech();
+    isPlaying = true;
+    chunkQueue = buildQueue(pageIdx);
+    chunkPos = 0;
+    setCurrentPage(pageIdx);
+    playBtn.innerHTML = '&#9646;&#9646;';
+    playBtn.classList.add('active');
+    const card = pagesList.querySelector(`.page-card[data-idx="${pageIdx}"]`);
+    if (card) { card.classList.add('playing'); updateBadge(card, pageIdx); card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    speakChunk(chunkQueue, 0);
+  }
+
+  function stopSpeech() {
+    synth.cancel();
+    isPlaying = false;
+    chunkQueue = [];
+    playBtn.innerHTML = '&#9654;';
+    playBtn.classList.remove('active');
+    // Remove playing class from all cards
+    pagesList.querySelectorAll('.page-card').forEach(c => {
+      c.classList.remove('playing');
+      const idx = parseInt(c.dataset.idx);
+      const badge = c.querySelector('.page-badge');
+      if (badge) badge.textContent = pages[idx]?.pageNum ?? '';
+    });
+  }
+
+  // ── Controls ─────────────────────────────────────────────
+  playBtn.addEventListener('click', () => {
+    if (!pages.length) return;
+    if (isPlaying) stopSpeech();
+    else startFrom(currentPage);
+  });
+
+  stopBtn.addEventListener('click', () => stopSpeech());
+
+  prevBtn.addEventListener('click', () => {
+    const idx = Math.max(0, currentPage - 1);
+    if (isPlaying) startFrom(idx);
+    else {
+      setCurrentPage(idx);
+      pagesList.querySelector(`.page-card[data-idx="${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+
+  nextBtn.addEventListener('click', () => {
+    const idx = Math.min(pages.length - 1, currentPage + 1);
+    if (isPlaying) startFrom(idx);
+    else {
+      setCurrentPage(idx);
+      pagesList.querySelector(`.page-card[data-idx="${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+
+  speedRange.addEventListener('input', () => {
+    speedIdx = parseInt(speedRange.value);
+    speedDisplay.textContent = SPEEDS[speedIdx].toFixed(1) + '×';
+    if (isPlaying) startFrom(currentPage);
+  });
+
+  resetBtn.addEventListener('click', () => {
+    stopSpeech();
+    pages = [];
+    pagesList.innerHTML = '';
+    fileInput.value = '';
+    show('upload');
+  });
+
+  // Init
+  show('upload');
+</script>
+</body>
+</html>
